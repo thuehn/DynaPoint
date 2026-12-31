@@ -1,0 +1,11 @@
+{
+	"luci-app-dynapoint": {
+		"description": "Grant UCI access to DynaPoint configuration",
+		"read": {
+			"uci": [ "dynapoint", "wireless" ]
+		},
+		"write": {
+			"uci": [ "dynapoint", "wireless" ]
+		}
+	}
+}

@@ -10,7 +10,7 @@ msgstr ""
 msgid "Append the router's hostname to the SSID when connectivity check fails"
 msgstr ""
 
-msgid "Check Internet connectivity via HTTP header download"
+msgid "Check Internet connectivity via HTTP content download"
 msgstr ""
 
 msgid "Configuration"
@@ -39,14 +39,22 @@ msgid ""
 "considered as offline"
 msgstr ""
 
+msgid "Legacy host addresses"
+msgstr ""
+
+msgid "Legacy host fallback (used only when no probes are configured)"
+msgstr ""
+
+msgid "Wireless interfaces"
+msgstr ""
+
 msgid "List of Wireless Virtual Interfaces (wVIF)"
 msgstr ""
 
-msgid "List of host addresses"
+msgid "Probe timeout"
 msgstr ""
 
-msgid ""
-"List of host addresses (url or IP) to track and request http headers from"
+msgid "Timeout in seconds for each HTTP probe"
 msgstr ""
 
 msgid "Mode"
@@ -59,6 +67,21 @@ msgid "Offline"
 msgstr ""
 
 msgid "Online"
+msgstr ""
+
+msgid "Probes"
+msgstr ""
+
+msgid "URL"
+msgstr ""
+
+msgid "Expected pattern"
+msgstr ""
+
+msgid "Fixed text expected in the HTTP response body (detects captive portals)"
+msgstr ""
+
+msgid "HTTP probes with expected response content. Probes take precedence over legacy host addresses."
 msgstr ""
 
 msgid "SSID"

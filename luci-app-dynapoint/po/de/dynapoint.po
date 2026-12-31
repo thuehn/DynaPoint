@@ -20,8 +20,8 @@ msgstr ""
 "Fügt den hostname des routers zur SSID an, wenn die Verbindungsüberprüfung "
 "fehl schlägt"
 
-msgid "Check Internet connectivity via HTTP header download"
-msgstr "Testen der Internetverfügbarkeit via HTTP header download"
+msgid "Check Internet connectivity via HTTP content download"
+msgstr "Testen der Internetverfügbarkeit via HTTP-Inhaltsdownload"
 
 msgid "Configuration"
 msgstr "Konfiguration"
@@ -50,15 +50,23 @@ msgid ""
 msgstr ""
 "Anzahl der fehlgeschlagenen Downloadversuche, nach denen die Verbindung als offline angesehen wird"
 
+msgid "Legacy host addresses"
+msgstr "Legacy-Zieladressen"
+
+msgid "Legacy host fallback (used only when no probes are configured)"
+msgstr "Legacy-Zielliste (wird nur ohne konfigurierte Probes verwendet)"
+
+msgid "Wireless interfaces"
+msgstr "Drahtlose Schnittstellen"
+
 msgid "List of Wireless Virtual Interfaces (wVIF)"
 msgstr "Liste der Drahtlosen virtuellen Schnittstellen"
 
-msgid "List of host addresses"
-msgstr "Liste der Zieladressen"
+msgid "Probe timeout"
+msgstr "Probe-Timeout"
 
-msgid ""
-"List of host addresses (url or IP) to track and request http headers from"
-msgstr "Liste der Zieladressen (URL oder IP) für den HTTP header download"
+msgid "Timeout in seconds for each HTTP probe"
+msgstr "Timeout in Sekunden für jeden HTTP-Probe"
 
 msgid "Mode"
 msgstr "Modus"
@@ -71,6 +79,21 @@ msgstr "Offline"
 
 msgid "Online"
 msgstr "Online"
+
+msgid "Probes"
+msgstr "Probes"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Expected pattern"
+msgstr "Erwartetes Muster"
+
+msgid "Fixed text expected in the HTTP response body (detects captive portals)"
+msgstr "Fester Text im HTTP-Antwortkörper (erkennt Captive Portals)"
+
+msgid "HTTP probes with expected response content. Probes take precedence over legacy host addresses."
+msgstr "HTTP-Probes mit erwartetem Antwortinhalt. Probes haben Vorrang vor Legacy-Zieladressen."
 
 msgid "SSID"
 msgstr ""

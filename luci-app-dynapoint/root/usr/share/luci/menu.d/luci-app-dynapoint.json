@@ -1,0 +1,13 @@
+{
+	"admin/services/dynapoint": {
+		"title": "DynaPoint",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "dynapoint/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-dynapoint" ]
+		}
+	}
+}

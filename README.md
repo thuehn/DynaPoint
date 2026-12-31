@@ -10,56 +10,167 @@
         |__/                                         
 ```
 
-Dynamic Access Point creation with LEDE Linux [www.lede-project.org]
+Dynamic Access Point creation with OpenWrt.
 
-### What is DynaPoint about?
+## What is DynaPoint about?
 
-In today's Freifunk networks it is quite common to have multiple access points connected to the actual Freifunk router (by Ethernet) in order to provide a dedicated wireless access network for all kinds of clients in addition to the Freifunk mesh network. Such access point setups are quite static once configured in LEDE and are prone to the following challenges in practice: The wireless access network is announced as soon as the ap interface is up and running, regardless of e.g. its state of internet connectivity. To inform a non-technical user of the circumstance that the router is up & running but no internet connectivity is available yet, different browser/dns based redirect approaches to inform about the non-internet-connectivity by a web site have been tested over time with little success in terms of robustness and usability. 
-The goal of DynaPoint is that the configuration of an LEDE access interface via UCI/Luci is extended in such a way, that the wireless interface bring up via UBUS depends on a set of network conditions - so does the ability for the user to connect to it with its client device and his expectations.
+In Freifunk and similar community networks, multiple access points are often
+connected to the actual router by Ethernet to provide a dedicated wireless
+access network in addition to a mesh or uplink network. Static AP setups have a
+practical problem: the access SSID is announced as soon as the AP interface is
+up, regardless of whether internet connectivity is actually available.
 
-An example scenario would look like this:
+Browser- or DNS-based redirect approaches to inform users about missing
+connectivity have tested poorly in terms of robustness and usability. DynaPoint
+instead makes the SSID itself reflect the network state:
 
-    1. as soon as the Freifunk ap is up and running bring up the access ssid: "maintainance-mode"
-    2. using wget (or optional curl), we try to reach a reasonable set of hosts on the internet via http
-      (2a. optional testing other condidtions) 
-    3. in case of all checks been working we create the access point network with ssid "freifunk.net" and stop announcing the ssid: "freifunk-maintainance-mode"
-    4. cyclic test the conditions of internet accessibility in a regular manner and in case the reachability changes, switch off the access point network with ssid "freifunk.net" and switch on the ssid: "freifunk-maintenance-mode"
+1. The router starts in maintenance/offline mode and announces the offline AP.
+2. DynaPoint periodically checks internet reachability.
+3. When checks succeed, it disables the offline AP and brings up the online AP
+   with a different SSID.
+4. If connectivity is lost for `offline_threshold` consecutive checks, it
+   switches back to the offline AP.
 
-With this kind of dynamic access ssid creation, the expectations about the connectivity to a certain ssid are glued to the actual ssid itself, rather than todays approach to create a single accesspoint ssid where current network connectivity can only be tested in the second step after having connected to it. 
+This ties user expectations to the SSID: the online SSID is only announced when
+DynaPoint considers the connection usable.
 
-### How to install DynaPoint ?
+## Features
 
-1. Add `src-git dynapoint https://github.com/thuehn/dynapoint.git` to your feeds.conf
-2. Run `./scripts/feeds update dynapoint`
-3. Run `./scripts/feeds install dynapoint`
-4. Run `make menuconfig` and select dynapoint under network / wireless
-5. in case you use Luci as web interface, you can add dynapoint integration by adding luci-app-dynapoint in Luci apps section
-6. Run `make package/feeds/dynapoint/dynapoint/install`
+- Dynamic online/offline `wifi-iface` switching based on UCI configuration.
+- Ordered HTTP probes, with optional expected response patterns for
+  **captive-portal detection**.
+- Configurable interval, timeout, failure threshold, and optional hostname
+  suffix for offline SSIDs.
+- Optional `curl` probing with optional source interface; default probing uses
+  OpenWrt's base `wget` (`uclient-fetch`).
+- Procd-managed daemon with syslog logging.
+- Shell implementation: no Lua runtime dependencies, no Lua libraries. Only
+  OpenWrt base tools (`ash`, `uci`, `ubus`, `logger`, `wget`/`uclient-fetch`)
+  are required; `curl` remains optional.
+- Legacy `list hosts` configurations remain supported as a compatibility
+  fallback.
+- Optional LuCI configuration page (`luci-app-dynapoint`).
 
-### How to use Dynapoint?
-Example of how to use it in /etc/config/wireless:
+## Installation
 
-```
-config wifi-iface
+1. Add `src-git dynapoint https://github.com/thuehn/dynapoint.git` to your
+   `feeds.conf`.
+2. Run `./scripts/feeds update dynapoint`.
+3. Run `./scripts/feeds install dynapoint`.
+4. Run `make menuconfig` and select `dynapoint` under **Network / Wireless**.
+5. Optionally install `luci-app-dynapoint` from the LuCI applications section
+   for a web configuration page.
+6. Build/install the package, for example
+   `make package/feeds/dynapoint/dynapoint/install`.
+
+## Wireless configuration
+
+Tag each `wifi-iface` section with `dynapoint_rule`:
+
+```uci
+config wifi-iface 'ap_online'
 	option device 'radio0'
-	option network 'lan2'
+	option network 'lan'
 	option mode 'ap'
 	option encryption 'none'
-	option ssid 'access.freifunk.net'
+	option ssid 'freifunk.net'
 	option dynapoint_rule 'internet'
 
-config wifi-iface
+config wifi-iface 'ap_offline'
 	option device 'radio0'
-	option network 'lan2'
+	option network 'lan'
 	option mode 'ap'
 	option encryption 'none'
 	option ssid 'freifunk_maintenance-mode'
 	option dynapoint_rule '!internet'
 ```
 
-Example configuration in /etc/config/dynapoint:
+- `internet`: enabled while online, disabled while offline.
+- `!internet`: disabled while online, enabled after the offline threshold is
+  reached.
 
+When `add_hostname_to_ssid` is enabled, the offline AP SSID gets
+`_<hostname>` appended (for example `freifunk_maintenance-mode_router`).
+
+## Internet check configuration
+
+The default `/etc/config/dynapoint` is:
+
+```uci
+config rule 'internet'
+	option interval '60'
+	option timeout '5'
+	option offline_threshold '3'
+	option add_hostname_to_ssid '0'
+	option use_curl '0'
+	option curl_interface 'eth0'
+
+config probe 'firefox'
+	option url 'http://detectportal.firefox.com/success.txt'
+	option pattern 'success'
+
+config probe 'apple'
+	option url 'http://captive.apple.com/hotspot-detect.html'
+	option pattern 'Success'
 ```
+
+### Rule options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `interval` | `60` | Seconds between check cycles. |
+| `timeout` | `5` | Per-probe timeout in seconds. |
+| `offline_threshold` | `3` | Consecutive failed cycles while online before switching offline. |
+| `add_hostname_to_ssid` | `0` | Append `_<hostname>` to offline AP SSIDs. |
+| `use_curl` | `0` | Use `curl` instead of `wget` for probing. |
+| `curl_interface` | — | Optional `curl --interface` value when `use_curl '1'`. |
+
+Invalid or missing numeric options fall back to the defaults above with a
+syslog warning.
+
+### Probe sections
+
+Each `config probe` section has:
+
+| Option | Required | Meaning |
+|---|---|---|
+| `url` | yes | HTTP/HTTPS URL to fetch with GET. |
+| `pattern` | no | Fixed text expected in the response body. |
+
+Behavior:
+
+- All probes use HTTP GET; `--spider`/HEAD is not used.
+- With `pattern`: the body is downloaded and searched with a fixed-string
+  match. HTTP 200 with a captive-portal login page therefore fails the check.
+- Without `pattern`: the body is discarded and only a successful fetch is
+  required. This cannot detect captive portals.
+- Probes are tried in order; the first passing probe marks the connection
+  online. If all fail, the cycle is failed.
+- When any `config probe` section is present, it takes precedence over legacy
+  `list hosts`.
+- Section names must be valid UCI identifiers (letters, digits, underscores).
+- `curl` follows up to 5 redirects and fails on HTTP errors; the default
+  `wget` path uses BusyBox/`uclient-fetch` redirect handling.
+
+Any page can be used as long as the pattern matches its final response body.
+For example:
+
+```uci
+config probe 'example'
+	option url 'http://example.com/'
+	option pattern 'Example Domain'
+```
+
+Short, stable strings are more reliable than long HTML fragments. For captive
+portal detection, plain HTTP is intentional because portals intercept HTTP;
+HTTPS failures may indicate a portal but are generally reported as probe
+failures rather than page-content mismatches.
+
+### Legacy host list
+
+Older configurations that only use `list hosts` continue to work:
+
+```uci
 config rule 'internet'
 	list hosts 'http://www.example.com'
 	list hosts 'http://www.google.com'
@@ -68,14 +179,55 @@ config rule 'internet'
 	option offline_threshold '3'
 	option add_hostname_to_ssid '0'
 	option use_curl '0'
-	option curl_interface 'eth0'
 ```
-Configuration options explained:
 
- * hosts: Addresses for checking the availability
- * interval: How often to check Internet connection in seconds
- * timeout: Timeout in seconds when trying to check availability of host
- * offline_trheshold: After how many times of checking, the connection is considered offline
- * add_hostname_to_ssid: Append the router's hostname to the SSID when connectivity check fails
- * use_curl: Use curl instead of wget for testing the connectivity
+The legacy list is used only when no `config probe` sections exist. New
+configurations should use `config probe`.
 
+## LuCI application
+
+`luci-app-dynapoint` is a JavaScript-based LuCI application for modern LuCI
+(no Lua controller or CBI model):
+
+- requires `luci-base` and `dynapoint`;
+- appears under **Services -> DynaPoint**;
+- edits `/etc/config/dynapoint` and `/etc/config/wireless` through LuCI's UCI
+  JSON/RPC API;
+- manages the rule options, `config probe` sections (URL and expected pattern),
+  the legacy host fallback, and the `dynapoint_rule` assignment for wireless
+  interfaces;
+- uses the least-privilege ACL in
+  `/usr/share/rpcd/acl.d/luci-app-dynapoint.json`.
+
+Menu and ACL definitions are installed from the package `root/` tree and the
+view lives at
+`/www/luci-static/resources/view/dynapoint/overview.js`.
+
+If upgrading from the previous Lua-based LuCI app, remove the old package
+before installing the rewritten one to avoid stale files under
+`/usr/lib/lua/luci/`.
+
+## Runtime behavior
+
+- The daemon runs under procd and restarts on failure (`respawn`).
+- Initial state is inferred from the first `internet` AP's `disabled` flag.
+- Recovery to online happens on the first successful probe; going offline
+  requires `offline_threshold` consecutive failed cycles.
+- Wireless changes are applied with `/sbin/wifi reload` when available,
+  otherwise `ubus call network reload`.
+- State transitions are logged to syslog with tag `DynaPoint`.
+
+## Limitations
+
+- DynaPoint checks reachability from the router itself; it does not emulate a
+  LAN client and therefore cannot detect client-only DHCP, firewall forwarding,
+  or NAT failures.
+- The captive-portal check depends on the configured endpoint and pattern;
+  changing site content or regional redirects can cause false failures.
+- Actual Wi-Fi AP bring-up/down depends on the OpenWrt `wifi`/hostapd stack and
+  the hardware driver. On systems without usable Wi-Fi, the daemon still
+  manages UCI and can be exercised for probe logic, but no AP appears.
+
+## License
+
+GPL-3.0-or-later. See `LICENSE` files in the package directories.

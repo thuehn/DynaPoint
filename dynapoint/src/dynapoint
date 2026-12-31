@@ -1,0 +1,249 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Dynamic access point manager.
+#
+# Shell implementation of the original dynapoint Lua daemon. It relies only on
+# OpenWrt base tools (BusyBox ash, uci, ubus, wget, logger, procd) and has no
+# package dependencies.
+
+set -f
+
+LOG_TAG="DynaPoint"
+NL='
+'
+body_file="/tmp/dynapoint.$$"
+
+cleanup() {
+	rm -f "$body_file"
+}
+trap cleanup EXIT
+
+log() {
+	logger -t "$LOG_TAG" -p user.info "$*" 2>/dev/null ||
+		printf '%s: %s\n' "$LOG_TAG" "$*" >&2
+}
+
+uci_get() {
+	uci -q get "$1" 2>/dev/null
+}
+
+is_positive_int() {
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "$1" -gt 0 ] 2>/dev/null
+}
+
+read_config() {
+	interval=$(uci_get "dynapoint.internet.interval")
+	if ! is_positive_int "$interval"; then
+		[ -n "$interval" ] && log "Invalid interval '$interval', using 60"
+		interval=60
+	fi
+
+	timeout=$(uci_get "dynapoint.internet.timeout")
+	if ! is_positive_int "$timeout"; then
+		[ -n "$timeout" ] && log "Invalid timeout '$timeout', using 5"
+		timeout=5
+	fi
+
+	offline_threshold=$(uci_get "dynapoint.internet.offline_threshold")
+	if ! is_positive_int "$offline_threshold"; then
+		[ -n "$offline_threshold" ] && log "Invalid offline_threshold '$offline_threshold', using 3"
+		offline_threshold=3
+	fi
+
+	use_curl=$(uci_get "dynapoint.internet.use_curl")
+	[ "$use_curl" = "1" ] || use_curl=0
+	curl_interface=$(uci_get "dynapoint.internet.curl_interface")
+
+	add_hostname=$(uci_get "dynapoint.internet.add_hostname_to_ssid")
+	[ "$add_hostname" = "1" ] || add_hostname=0
+	hostname=""
+	if [ "$add_hostname" = "1" ]; then
+		hostname=$(uci_get "system.@system[0].hostname")
+		[ -n "$hostname" ] || hostname=$(uname -n 2>/dev/null)
+		if [ -z "$hostname" ]; then
+			log "Failed to obtain system hostname; SSID suffix disabled"
+			add_hostname=0
+		fi
+	fi
+
+	hosts=$(uci_get "dynapoint.internet.hosts")
+}
+
+discover_probes() {
+	probe_sections=""
+	for section in $(uci -q show dynapoint 2>/dev/null | sed -n 's/^dynapoint\.\([^.=]*\)=probe$/\1/p'); do
+		if [ -n "$(uci_get "dynapoint.$section.url")" ]; then
+			probe_sections="${probe_sections}${section}${NL}"
+		else
+			log "Ignoring probe '$section' without an url"
+		fi
+	done
+}
+
+discover_access_points() {
+	online_sections=""
+	offline_sections=""
+	offline_ssids=""
+	first_online=""
+
+	for section in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		rule=$(uci_get "wireless.$section.dynapoint_rule")
+		case "$rule" in
+			internet)
+				[ -n "$first_online" ] || first_online="$section"
+				online_sections="${online_sections}${section}${NL}"
+				;;
+			'!internet')
+				offline_sections="${offline_sections}${section}${NL}"
+				# Discard any uncommitted SSID suffix from a previous run so the
+				# persistent SSID is the base value for later transitions.
+				uci -q revert "wireless.$section.ssid" 2>/dev/null
+				base_ssid=$(uci_get "wireless.$section.ssid")
+				offline_ssids="${offline_ssids}${base_ssid}${NL}"
+				;;
+		esac
+	done
+
+	online=1
+	if [ -n "$first_online" ]; then
+		[ "$(uci_get "wireless.$first_online.disabled")" = "1" ] && online=0
+	else
+		log "Not properly configured. Please add <option dynapoint_rule 'internet'> to /etc/config/wireless"
+	fi
+}
+
+reload_wireless() {
+	if [ -x /sbin/wifi ]; then
+		/sbin/wifi reload >/dev/null 2>&1 || ubus call network reload >/dev/null 2>&1
+	else
+		ubus call network reload >/dev/null 2>&1
+	fi
+}
+
+probe_url() {
+	url=$1
+	pattern=$2
+	rm -f "$body_file"
+	if [ -n "$pattern" ]; then
+		out="$body_file"
+	else
+		out="/dev/null"
+	fi
+	if [ "$use_curl" = "1" ]; then
+		if [ -n "$curl_interface" ]; then
+			curl -fsSL --max-redirs 5 -m "$timeout" --interface "$curl_interface" -o "$out" "$url" >/dev/null 2>&1
+		else
+			curl -fsSL --max-redirs 5 -m "$timeout" -o "$out" "$url" >/dev/null 2>&1
+		fi
+	else
+		wget -q --timeout="$timeout" -O "$out" "$url" >/dev/null 2>&1
+	fi
+	[ $? -eq 0 ] || return 1
+	[ -n "$pattern" ] || return 0
+	grep -Fq -e "$pattern" "$body_file"
+}
+
+check_internet() {
+	if [ -n "$probe_sections" ]; then
+		section_list=$probe_sections
+		while [ -n "$section_list" ]; do
+			section=${section_list%%"$NL"*}
+			section_list=${section_list#*"$NL"}
+			url=$(uci_get "dynapoint.$section.url")
+			pattern=$(uci_get "dynapoint.$section.pattern")
+			[ -n "$url" ] || continue
+			if probe_url "$url" "$pattern"; then
+				return 0
+			fi
+		done
+		return 1
+	fi
+	for host in $hosts; do
+		if probe_url "$host" ""; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+change_wireless_config() {
+	switch_to_offline=$1
+	if [ "$switch_to_offline" = "1" ]; then
+		log "Switched to OFFLINE"
+		section_list=$offline_sections
+		ssid_list=$offline_ssids
+		while [ -n "$section_list" ]; do
+			section=${section_list%%"$NL"*}
+			section_list=${section_list#*"$NL"}
+			ssid=${ssid_list%%"$NL"*}
+			ssid_list=${ssid_list#*"$NL"}
+			uci -q set "wireless.$section.disabled=0"
+			if [ "$add_hostname" = "1" ] && [ -n "$ssid" ]; then
+				ssid="${ssid}_${hostname}"
+				uci -q set "wireless.$section.ssid=$ssid"
+			fi
+			log "Bring up new AP $ssid"
+		done
+		section_list=$online_sections
+		while [ -n "$section_list" ]; do
+			section=${section_list%%"$NL"*}
+			section_list=${section_list#*"$NL"}
+			uci -q set "wireless.$section.disabled=1"
+		done
+	else
+		log "Switched to ONLINE"
+		section_list=$offline_sections
+		ssid_list=$offline_ssids
+		while [ -n "$section_list" ]; do
+			section=${section_list%%"$NL"*}
+			section_list=${section_list#*"$NL"}
+			ssid=${ssid_list%%"$NL"*}
+			ssid_list=${ssid_list#*"$NL"}
+			uci -q set "wireless.$section.disabled=1"
+			if [ "$add_hostname" = "1" ] && [ -n "$ssid" ]; then
+				uci -q set "wireless.$section.ssid=$ssid"
+			fi
+		done
+		section_list=$online_sections
+		while [ -n "$section_list" ]; do
+			section=${section_list%%"$NL"*}
+			section_list=${section_list#*"$NL"}
+			uci -q set "wireless.$section.disabled=0"
+			log "Bring up new AP $(uci_get "wireless.$section.ssid")"
+		done
+	fi
+	reload_wireless
+}
+
+read_config
+discover_probes
+if [ -z "$probe_sections" ] && [ -z "$hosts" ]; then
+	log "Not properly configured. Add a 'config probe' with 'option url' or a legacy 'list hosts' to /etc/config/dynapoint"
+	exit 1
+fi
+discover_access_points
+
+offline_counter=0
+while :; do
+	if check_internet; then
+		offline_counter=0
+		if [ "$online" = "0" ]; then
+			online=1
+			change_wireless_config 0
+		fi
+	else
+		if [ "$online" = "1" ]; then
+			offline_counter=$((offline_counter + 1))
+			if [ "$offline_counter" -ge "$offline_threshold" ]; then
+				online=0
+				offline_counter=0
+				change_wireless_config 1
+			fi
+		fi
+	fi
+	sleep "$interval"
+done
