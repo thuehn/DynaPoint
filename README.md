@@ -46,7 +46,8 @@ DynaPoint considers the connection usable.
 - Procd-managed daemon with syslog logging.
 - Shell implementation: no Lua runtime dependencies, no Lua libraries. Only
   OpenWrt base tools (`ash`, `uci`, `ubus`, `logger`, `wget`/`uclient-fetch`)
-  are required; `curl` remains optional.
+  are required; `uclient-fetch` is declared as a core package dependency for
+  the default `wget` path, while `curl` remains optional.
 - Legacy `list hosts` configurations remain supported as a compatibility
   fallback.
 - Optional LuCI configuration page (`luci-app-dynapoint`).
